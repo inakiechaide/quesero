@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Servo Control Simple</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f0f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background-color: #ffffff;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+            text-align: center;
+            max-width: 400px;
+            width: 90%;
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+        }
+        #angleDisplay {
+            font-size: 3em;
+            color: #4CAF50;
+            font-weight: bold;
+            margin: 20px 0;
+            padding: 15px;
+            background-color: #e8f5e8;
+            border-radius: 8px;
+        }
+        .buttons-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .btn {
+            padding: 15px;
+            font-size: 1.1em;
+            font-weight: bold;
+            color: white;
+            background-color: #007bff;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background-color 0.3s ease;
+        }
+        .btn:hover {
+            background-color: #0056b3;
+        }
+        .btn:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        .center-btn {
+            grid-column: 1 / -1;
+            background-color: #28a745;
+        }
+        .center-btn:hover {
+            background-color: #218838;
+        }
+        .slider-container {
+            margin-top: 20px;
+        }
+        #angleSlider {
+            width: 100%;
+            height: 8px;
+            border-radius: 5px;
+            background: #ddd;
+            outline: none;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+        #angleSlider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #4CAF50;
+            cursor: pointer;
+        }
+        #statusMessage {
+            margin-top: 20px;
+            font-size: 0.9em;
+            color: #555;
+        }
+        #log {
+            margin-top: 20px;
+            padding: 10px;
+            background-color: #f9f9f9;
+            border: 1px solid #eee;
+            border-radius: 5px;
+            font-family: monospace;
+            font-size: 0.8em;
+            text-align: left;
+            max-height: 100px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Control Servo ESP32</h1>
+        
+        <div id="angleDisplay">--°</div>
+
+        <div class="buttons-grid">
+            <button class="btn" onclick="setAngle(0)" id="btn0" disabled>0°</button>
+            <button class="btn" onclick="setAngle(45)" id="btn45" disabled>45°</button>
+            <button class="btn" onclick="setAngle(135)" id="btn135" disabled>135°</button>
+            <button class="btn" onclick="setAngle(180)" id="btn180" disabled>180°</button>
+            <button class="btn center-btn" onclick="setAngle(90)" id="btn90" disabled>90° (Centro)</button>
+        </div>
+
+        <div class="slider-container">
+            <label for="angleSlider">Ajuste Fino:</label>
+            <input type="range" min="0" max="180" value="90" class="slider" id="angleSlider" oninput="setAngle(this.value)" disabled>
+        </div>
+
+        <p id="statusMessage">Iniciando...</p>
+        <div id="log"></div>
+    </div>
+
+    <!-- Firebase SDK (compat mode para simplicidad) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+    
+    <script>
+        let currentAngle = 90;
+        let isFirebaseConnected = false;
+        let servoAngleRef;
+
+        // **PASO CRÍTICO: REEMPLAZA ESTO CON TU CONFIGURACIÓN REAL DE FIREBASE**
+        // Encuéntrala en la Consola de Firebase -> Configuración del proyecto (⚙️) -> Tus apps -> SDK setup and configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyCDSZ4IulptUuIkbcpNQ1p5FEERBAblRd0", // EJEMPLO: "AIzaSyCXXXXXXXXXXXXXXXXXXXXXX"
+            authDomain: "control-servo-b2ca2.firebaseapp.com",
+            databaseURL: "https://control-servo-b2ca2-default-rtdb.firebaseio.com",
+            projectId: "control-servo-b2ca2",
+            storageBucket: "control-servo-b2ca2.appspot.com",
+            messagingSenderId: "TU344692794497", // EJEMPLO: "344692794497"
+            appId: "1:344692794497:web:1c03f6a4adfb71bc2ed980" // EJEMPLO: "1:344692794497:web:XXXXXXXXXXXXXXXXXXXXXX"
+        };
+
+        function logToConsole(message) {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            logDiv.innerHTML += `<div>[${timestamp}] ${message}</div>`;
+            logDiv.scrollTop = logDiv.scrollHeight; // Auto-scroll to bottom
+            console.log(`[${timestamp}] ${message}`);
+        }
+
+        function updateStatus(message) {
+            document.getElementById('statusMessage').textContent = message;
+        }
+
+        function enableControls(enabled) {
+            const buttons = document.querySelectorAll('.btn');
+            const slider = document.getElementById('angleSlider');
+            buttons.forEach(btn => btn.disabled = !enabled);
+            slider.disabled = !enabled;
+            isFirebaseConnected = enabled;
+        }
+
+        // Función para enviar el ángulo a Firebase
+        function setAngle(angle) {
+            if (!isFirebaseConnected) {
+                logToConsole('Error: Firebase no está conectado o inicializado.');
+                updateStatus('Error: Firebase no conectado.');
+                return;
+            }
+            const angleInt = parseInt(angle);
+            logToConsole(`Enviando ángulo: ${angleInt}°`);
+            updateStatus(`Enviando ${angleInt}°...`);
+            
+            // Escribe el valor en la base de datos
+            servoAngleRef.set(angleInt)
+                .then(() => {
+                    logToConsole(`Ángulo ${angleInt}° enviado con éxito.`);
+                    // La actualización de la UI se maneja por el listener on('value')
+                })
+                .catch(error => {
+                    logToConsole(`Error al enviar el ángulo: ${error.message}`);
+                    updateStatus(`Error al enviar: ${error.message}`);
+                });
+        }
+
+        // --- Inicialización de Firebase ---
+        window.onload = () => {
+            logToConsole('Iniciando aplicación...');
+            updateStatus('Conectando a Firebase...');
+            enableControls(false); // Deshabilita controles hasta que Firebase esté listo
+
+            try {
+                firebase.initializeApp(firebaseConfig);
+                const database = firebase.database();
+                servoAngleRef = database.ref('servo_angulo'); // Ruta donde guardarás el ángulo
+
+                // Escucha cambios en tiempo real en 'servo_angulo'
+                servoAngleRef.on('value', (snapshot) => {
+                    const angle = snapshot.val();
+                    if (angle !== null) {
+                        logToConsole(`Ángulo recibido de Firebase: ${angle}°`);
+                        document.getElementById('angleDisplay').textContent = `${angle}°`;
+                        document.getElementById('angleSlider').value = angle;
+                        currentAngle = angle;
+                        
+                        if (!isFirebaseConnected) { // Si es la primera conexión exitosa
+                            updateStatus(`Conectado. Ángulo actual: ${angle}°`);
+                            enableControls(true);
+                        } else {
+                            updateStatus(`Ángulo actualizado a: ${angle}°`);
+                        }
+                    } else {
+                        logToConsole('No hay datos en "servo_angulo", inicializando a 90°.');
+                        updateStatus('Configurando valor inicial...');
+                        setAngle(90); // Establece un valor inicial si no existe
+                    }
+                }, (error) => {
+                    logToConsole(`Error de conexión con Firebase: ${error.message}`);
+                    updateStatus(`ERROR: ${error.message}`);
+                    enableControls(false);
+                });
+
+                logToConsole('Firebase SDK inicializado. Esperando datos...');
+
+            } catch (error) {
+                logToConsole(`Error al inicializar Firebase: ${error.message}`);
+                updateStatus(`Error de inicio: ${error.message}`);
+                enableControls(false);
+            }
+        };
+    </script>
+</body>
+</html>
